@@ -9,13 +9,19 @@ pub mod hardlink;
 pub mod overlayfs;
 
 /// A materialized environment that tool calls execute against.
-pub trait Environment {
+///
+/// Send required so environments can be used in threads spawned by strategies.
+pub trait Environment: Send {
     /// The working directory for this rollout.
     fn work_dir(&self) -> &Path;
 }
 
 /// A backend knows how to set up environments and execute tool calls.
-pub trait Backend {
+///
+/// Send + Sync required because strategies may share a single backend across
+/// multiple threads (e.g. parallel strategy). This is safe because our backends
+/// use Mutex for interior mutability (caches, counters).
+pub trait Backend: Send + Sync {
     /// Materialize an environment from a spec. Returns the env + setup measurements.
     fn setup(&self, spec: &EnvironmentSpec) -> Result<(Box<dyn Environment>, PhaseResult)>;
 

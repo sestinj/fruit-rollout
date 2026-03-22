@@ -3,18 +3,21 @@ mod extract;
 mod measure;
 mod replay;
 mod report;
+mod strategy;
 mod swarm;
 mod trace;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use backend::baseline::BaselineBackend;
 use backend::cached::CachedBackend;
 use backend::hardlink::HardlinkBackend;
 use backend::overlayfs::OverlayfsBackend;
 use backend::Backend;
+use strategy::{Parallel, Sequential, Strategy, Wave};
 
 #[derive(Parser)]
 #[command(name = "fruit-rollout", about = "Trace-based benchmark for RL rollout environments")]
@@ -31,9 +34,19 @@ enum BackendChoice {
     Overlayfs,
 }
 
+#[derive(Clone, ValueEnum)]
+enum StrategyChoice {
+    /// One rollout at a time. Cache warms after first rollout.
+    Sequential,
+    /// All rollouts at once (up to --concurrency). Thundering herd scenario.
+    Parallel,
+    /// Worker pool: maintain --concurrency in-flight, start next as each finishes.
+    Wave,
+}
+
 #[derive(Subcommand)]
 enum Commands {
-    /// Replay a rollout trace and measure resource usage.
+    /// Replay a single rollout trace and measure resource usage.
     Replay {
         /// Path to the rollout JSON file.
         #[arg(long)]
@@ -48,7 +61,7 @@ enum Commands {
         output: Option<PathBuf>,
     },
 
-    /// Run multiple rollouts sequentially, showing cache/sharing benefits.
+    /// Run multiple rollouts with a scheduling strategy against a backend.
     Swarm {
         /// Paths to rollout JSON files.
         #[arg(long, num_args = 1..)]
@@ -57,6 +70,14 @@ enum Commands {
         /// Backend to use.
         #[arg(long, value_enum, default_value = "baseline")]
         backend: BackendChoice,
+
+        /// Scheduling strategy.
+        #[arg(long, value_enum, default_value = "sequential")]
+        strategy: StrategyChoice,
+
+        /// Concurrency level for parallel/wave strategies.
+        #[arg(long, default_value = "4")]
+        concurrency: usize,
 
         /// Write results to this JSON file.
         #[arg(long)]
@@ -102,20 +123,32 @@ fn main() -> Result<()> {
         Commands::Swarm {
             traces,
             backend,
+            strategy,
+            concurrency,
             output,
-        } => cmd_swarm(&traces, &backend, output.as_deref()),
+        } => cmd_swarm(&traces, &backend, &strategy, concurrency, output.as_deref()),
         Commands::Report { results } => cmd_report(&results),
         Commands::Extract { dir, out } => cmd_extract(dir.as_deref(), &out),
         Commands::Validate { trace } => cmd_validate(&trace),
     }
 }
 
-fn make_backend(choice: &BackendChoice) -> Result<Box<dyn Backend>> {
+fn make_backend(choice: &BackendChoice) -> Result<Arc<dyn Backend>> {
     match choice {
-        BackendChoice::Baseline => Ok(Box::new(BaselineBackend)),
-        BackendChoice::Cached => Ok(Box::new(CachedBackend::new()?)),
-        BackendChoice::Hardlink => Ok(Box::new(HardlinkBackend::new()?)),
-        BackendChoice::Overlayfs => Ok(Box::new(OverlayfsBackend::new()?)),
+        BackendChoice::Baseline => Ok(Arc::new(BaselineBackend)),
+        BackendChoice::Cached => Ok(Arc::new(CachedBackend::new()?)),
+        BackendChoice::Hardlink => Ok(Arc::new(HardlinkBackend::new()?)),
+        BackendChoice::Overlayfs => Ok(Arc::new(OverlayfsBackend::new()?)),
+    }
+}
+
+fn make_strategy(choice: &StrategyChoice, concurrency: usize) -> Box<dyn Strategy> {
+    match choice {
+        StrategyChoice::Sequential => Box::new(Sequential),
+        StrategyChoice::Parallel => Box::new(Parallel {
+            max_concurrent: concurrency,
+        }),
+        StrategyChoice::Wave => Box::new(Wave { concurrency }),
     }
 }
 
@@ -147,6 +180,8 @@ fn cmd_replay(
 fn cmd_swarm(
     trace_paths: &[PathBuf],
     backend_choice: &BackendChoice,
+    strategy_choice: &StrategyChoice,
+    concurrency: usize,
     output: Option<&std::path::Path>,
 ) -> Result<()> {
     let mut rollouts = Vec::new();
@@ -155,18 +190,32 @@ fn cmd_swarm(
     }
 
     let backend = make_backend(backend_choice)?;
+    let strategy = make_strategy(strategy_choice, concurrency);
 
     println!(
-        "Swarm: {} rollouts with {} backend",
+        "Swarm: {} rollouts | strategy: {} | backend: {} | concurrency: {}",
         rollouts.len(),
-        backend.name()
+        strategy.name(),
+        backend.name(),
+        concurrency
     );
     println!();
 
-    let swarm_result = swarm::run(&rollouts, backend.as_ref())?;
+    let swarm_result = swarm::run(&rollouts, backend, strategy.as_ref())?;
 
     // Print per-rollout results.
     report::print_report(&swarm_result.results);
+
+    // Print timeline.
+    println!("=== Timeline ===");
+    for entry in &swarm_result.timeline {
+        let duration = entry.end_ms - entry.start_ms;
+        println!(
+            "  [thread {}] {} : {}ms - {}ms ({}ms)",
+            entry.thread_id, entry.rollout_id, entry.start_ms, entry.end_ms, duration
+        );
+    }
+    println!();
 
     // Print swarm summary.
     let total_setup: u64 = swarm_result.results.iter().map(|r| r.setup.wall_time_ms).sum();
@@ -176,6 +225,8 @@ fn cmd_swarm(
         .map(|r| r.execution.wall_time_ms)
         .sum();
     println!("=== Swarm Summary ===");
+    println!("  Strategy:          {}", swarm_result.strategy);
+    println!("  Backend:           {}", swarm_result.backend);
     println!("  Rollouts:          {}", swarm_result.results.len());
     println!("  Total wall time:   {}ms", swarm_result.total_wall_time_ms);
     println!("  Sum of setup:      {}ms", total_setup);
@@ -191,7 +242,7 @@ fn cmd_swarm(
     println!();
 
     if let Some(output_path) = output {
-        let json = serde_json::to_string_pretty(&swarm_result.results)?;
+        let json = serde_json::to_string_pretty(&swarm_result)?;
         std::fs::write(output_path, json)?;
         println!("Results written to: {}", output_path.display());
     }
