@@ -5,6 +5,7 @@ use crate::trace::{EnvironmentSpec, PhaseResult, Step, StepResult};
 
 pub mod baseline;
 pub mod cached;
+pub mod git_cache;
 pub mod hardlink;
 pub mod overlayfs;
 

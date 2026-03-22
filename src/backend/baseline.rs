@@ -42,52 +42,13 @@ impl Backend for BaselineBackend {
                     .with_context(|| format!("copying local dir: {}", path))?;
             }
             EnvSource::GitRepo { url, commit } => {
-                // Clone the repo into the work dir. We use --depth=1 if the commit
-                // looks like a branch name (no hex hash), full clone otherwise.
-                //
-                // Why --depth=1 matters: a shallow clone fetches only the single
-                // commit we need, skipping all history. For a repo with 10,000
-                // commits, this can be 10-100x faster and use 10-100x less disk.
-                // The tradeoff: you can't do `git log` or `git blame` in the
-                // rollout. For RL rollouts this is fine — the agent doesn't need
-                // history.
-                let is_sha = commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit());
-
-                // Clone into a temp subdir first, then move contents up.
-                // git clone won't clone into a non-empty directory.
+                // Use the process-global git mirror cache. First clone of a URL
+                // fetches from remote (~500ms); subsequent clones use --local
+                // from the bare mirror (~16ms, hardlinks the object store).
                 let clone_target = work_dir.join(".git_clone_tmp");
-                let mut clone_cmd = Command::new("git");
-                clone_cmd
-                    .arg("clone")
-                    .args(["--single-branch", "--no-tags"]);
-
-                if !is_sha {
-                    // Branch name — we can shallow clone directly.
-                    clone_cmd.args(["--depth", "1", "--branch", commit]);
-                }
-
-                let status = clone_cmd
-                    .arg(url)
-                    .arg(&clone_target)
-                    .status()
-                    .with_context(|| format!("cloning repo: {}", url))?;
-
-                if !status.success() {
-                    anyhow::bail!("git clone failed for {} @ {}", url, commit);
-                }
-
-                if is_sha {
-                    // Full clone — checkout the specific commit.
-                    let status = Command::new("git")
-                        .args(["checkout", commit])
-                        .current_dir(&clone_target)
-                        .status()
-                        .with_context(|| format!("checking out commit: {}", commit))?;
-
-                    if !status.success() {
-                        anyhow::bail!("git checkout failed for {}", commit);
-                    }
-                }
+                super::git_cache::global()
+                    .clone_to(url, commit, &clone_target)
+                    .with_context(|| format!("cloning via mirror cache: {} @ {}", url, commit))?;
 
                 // Move contents from clone_target into work_dir.
                 for entry in std::fs::read_dir(&clone_target)? {
