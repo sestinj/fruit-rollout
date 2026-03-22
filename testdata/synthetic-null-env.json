@@ -1,0 +1,41 @@
+{
+  "id": "synthetic-null-env",
+  "environment": {
+    "source": { "type": "null" },
+    "setup_commands": [],
+    "env_vars": {},
+    "tools_required": []
+  },
+  "trace": {
+    "session_id": "test-session-001",
+    "steps": [
+      {
+        "tool": { "type": "write", "path": "hello.py", "content": "def greet(name):\n    return f'Hello, {name}!'\n\nif __name__ == '__main__':\n    print(greet('world'))\n" }
+      },
+      {
+        "tool": { "type": "read", "path": "hello.py" }
+      },
+      {
+        "tool": { "type": "bash", "command": "python3 hello.py" },
+        "expected": { "exit_code": 0, "output_contains": "Hello, world!" }
+      },
+      {
+        "tool": { "type": "edit", "path": "hello.py", "old_string": "Hello, {name}!", "new_string": "Hi there, {name}!" }
+      },
+      {
+        "tool": { "type": "bash", "command": "python3 hello.py" },
+        "expected": { "exit_code": 0, "output_contains": "Hi there, world!" }
+      },
+      {
+        "tool": { "type": "write", "path": "test_hello.py", "content": "from hello import greet\n\ndef test_greet():\n    assert greet('Alice') == 'Hi there, Alice!'\n    assert greet('Bob') == 'Hi there, Bob!'\n    print('All tests passed')\n\ntest_greet()\n" }
+      },
+      {
+        "tool": { "type": "bash", "command": "python3 test_hello.py" },
+        "expected": { "exit_code": 0 }
+      }
+    ]
+  },
+  "metadata": {
+    "description": "Self-contained trace: writes files, edits, runs tests. No environment needed."
+  }
+}

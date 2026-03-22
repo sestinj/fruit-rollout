@@ -1,0 +1,33 @@
+{
+  "id": "synthetic-local-env",
+  "environment": {
+    "source": { "type": "local_dir", "path": "testdata/sample-repo" },
+    "setup_commands": [],
+    "env_vars": {},
+    "tools_required": []
+  },
+  "trace": {
+    "session_id": "test-session-002",
+    "steps": [
+      {
+        "tool": { "type": "read", "path": "package.json" }
+      },
+      {
+        "tool": { "type": "read", "path": "src/index.ts" }
+      },
+      {
+        "tool": { "type": "edit", "path": "src/index.ts", "old_string": "return a + b;", "new_string": "return a + b; // addition" }
+      },
+      {
+        "tool": { "type": "bash", "command": "cat src/index.ts" }
+      },
+      {
+        "tool": { "type": "bash", "command": "npm test" },
+        "expected": { "exit_code": 0 }
+      }
+    ]
+  },
+  "metadata": {
+    "description": "Trace that operates on a pre-existing local project directory."
+  }
+}
