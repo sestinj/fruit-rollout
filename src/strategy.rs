@@ -41,8 +41,8 @@ pub struct TimelineEntry {
 /// Result of a swarm run.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SwarmResult {
-    pub strategy: String,
-    pub backend: String,
+    /// Name of the profile that produced these results.
+    pub profile: String,
     pub results: Vec<RolloutResult>,
     pub timeline: Vec<TimelineEntry>,
     pub total_wall_time_ms: u64,
