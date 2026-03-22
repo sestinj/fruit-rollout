@@ -1,0 +1,23 @@
+{
+  "id": "git-repo-test",
+  "environment": {
+    "source": {
+      "type": "git_repo",
+      "url": "http://local_proxy@127.0.0.1:35019/git/sestinj/fruit-rollout",
+      "commit": "claude/fruit-rollout-planning-LInUh"
+    },
+    "setup_commands": [],
+    "env_vars": {},
+    "tools_required": []
+  },
+  "trace": {
+    "steps": [
+      { "tool": { "type": "bash", "command": "ls -la" } },
+      { "tool": { "type": "read", "path": "CLAUDE.md" } },
+      { "tool": { "type": "bash", "command": "wc -l src/*.rs" } }
+    ]
+  },
+  "metadata": {
+    "description": "Test trace using GitRepo environment source"
+  }
+}

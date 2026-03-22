@@ -172,54 +172,13 @@ fn cmd_swarm(
         println!();
 
         // Summary.
-        let total_setup: u64 = swarm_result.results.iter().map(|r| r.setup.wall_time_ms).sum();
-        let total_exec: u64 = swarm_result
-            .results
-            .iter()
-            .map(|r| r.execution.wall_time_ms)
-            .sum();
-        println!("--- Summary ---");
-        println!("  Profile:           {}", swarm_result.profile);
-        println!("  Rollouts:          {}", swarm_result.results.len());
-        println!("  Total wall time:   {}ms", swarm_result.total_wall_time_ms);
-        println!("  Sum of setup:      {}ms", total_setup);
-        println!("  Sum of execution:  {}ms", total_exec);
-        println!(
-            "  Avg setup/rollout: {}ms",
-            if swarm_result.results.is_empty() {
-                0
-            } else {
-                total_setup / swarm_result.results.len() as u64
-            }
-        );
-        println!();
+        report::print_swarm_summary(&swarm_result);
 
         all_swarm_results.push(swarm_result);
     }
 
     // If comparing multiple profiles, print a comparison table.
-    if all_swarm_results.len() > 1 {
-        println!("=== Profile Comparison ===");
-        println!(
-            "  {:<25} {:>10} {:>12} {:>12} {:>12}",
-            "Profile", "Wall (ms)", "Setup (ms)", "Exec (ms)", "Avg Setup"
-        );
-        println!("  {}", "-".repeat(71));
-        for sr in &all_swarm_results {
-            let total_setup: u64 = sr.results.iter().map(|r| r.setup.wall_time_ms).sum();
-            let total_exec: u64 = sr.results.iter().map(|r| r.execution.wall_time_ms).sum();
-            let avg_setup = if sr.results.is_empty() {
-                0
-            } else {
-                total_setup / sr.results.len() as u64
-            };
-            println!(
-                "  {:<25} {:>10} {:>12} {:>12} {:>12}",
-                sr.profile, sr.total_wall_time_ms, total_setup, total_exec, avg_setup
-            );
-        }
-        println!();
-    }
+    report::print_comparison(&all_swarm_results);
 
     if let Some(output_path) = output {
         let json = serde_json::to_string_pretty(&all_swarm_results)?;
@@ -253,15 +212,50 @@ fn cmd_profiles() -> Result<()> {
 }
 
 fn cmd_report(result_paths: &[PathBuf]) -> Result<()> {
-    let mut results = Vec::new();
+    // Try to parse as swarm results first (array of SwarmResult), then fall
+    // back to single RolloutResult files.
+    let mut swarm_results = Vec::new();
+    let mut rollout_results = Vec::new();
+
     for path in result_paths {
         let json = std::fs::read_to_string(path)
             .with_context(|| format!("reading results: {}", path.display()))?;
-        let result: trace::RolloutResult =
-            serde_json::from_str(&json).context("parsing result JSON")?;
-        results.push(result);
+
+        // Try as Vec<SwarmResult> (output of multi-profile swarm).
+        if let Ok(srs) = serde_json::from_str::<Vec<strategy::SwarmResult>>(&json) {
+            swarm_results.extend(srs);
+            continue;
+        }
+        // Try as single SwarmResult.
+        if let Ok(sr) = serde_json::from_str::<strategy::SwarmResult>(&json) {
+            swarm_results.push(sr);
+            continue;
+        }
+        // Try as single RolloutResult.
+        if let Ok(rr) = serde_json::from_str::<trace::RolloutResult>(&json) {
+            rollout_results.push(rr);
+            continue;
+        }
+
+        anyhow::bail!(
+            "Could not parse {} as SwarmResult or RolloutResult",
+            path.display()
+        );
     }
-    report::print_report(&results);
+
+    if !swarm_results.is_empty() {
+        for sr in &swarm_results {
+            println!("=== Profile: {} ===", sr.profile);
+            report::print_report(&sr.results);
+            report::print_swarm_summary(sr);
+        }
+        report::print_comparison(&swarm_results);
+    }
+
+    if !rollout_results.is_empty() {
+        report::print_report(&rollout_results);
+    }
+
     Ok(())
 }
 

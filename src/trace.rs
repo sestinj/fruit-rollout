@@ -136,6 +136,18 @@ pub struct StepResult {
     pub step_index: usize,
     pub tool: String,
     pub wall_time_ms: u64,
+    /// CPU user time in ms (self + children, via RUSAGE_CHILDREN).
+    #[serde(default)]
+    pub cpu_user_ms: u64,
+    /// CPU system time in ms (self + children).
+    #[serde(default)]
+    pub cpu_sys_ms: u64,
+    /// Disk read bytes (from /proc I/O accounting).
+    #[serde(default)]
+    pub disk_read_bytes: u64,
+    /// Disk write bytes.
+    #[serde(default)]
+    pub disk_write_bytes: u64,
     pub success: bool,
     pub exit_code: Option<i32>,
     pub output_snippet: Option<String>,

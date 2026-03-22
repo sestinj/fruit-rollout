@@ -42,11 +42,60 @@ impl Backend for BaselineBackend {
                     .with_context(|| format!("copying local dir: {}", path))?;
             }
             EnvSource::GitRepo { url, commit } => {
-                anyhow::bail!(
-                    "git repo environment not yet implemented (repo={}, commit={})",
-                    url,
-                    commit
-                );
+                // Clone the repo into the work dir. We use --depth=1 if the commit
+                // looks like a branch name (no hex hash), full clone otherwise.
+                //
+                // Why --depth=1 matters: a shallow clone fetches only the single
+                // commit we need, skipping all history. For a repo with 10,000
+                // commits, this can be 10-100x faster and use 10-100x less disk.
+                // The tradeoff: you can't do `git log` or `git blame` in the
+                // rollout. For RL rollouts this is fine — the agent doesn't need
+                // history.
+                let is_sha = commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit());
+
+                // Clone into a temp subdir first, then move contents up.
+                // git clone won't clone into a non-empty directory.
+                let clone_target = work_dir.join(".git_clone_tmp");
+                let mut clone_cmd = Command::new("git");
+                clone_cmd
+                    .arg("clone")
+                    .args(["--single-branch", "--no-tags"]);
+
+                if !is_sha {
+                    // Branch name — we can shallow clone directly.
+                    clone_cmd.args(["--depth", "1", "--branch", commit]);
+                }
+
+                let status = clone_cmd
+                    .arg(url)
+                    .arg(&clone_target)
+                    .status()
+                    .with_context(|| format!("cloning repo: {}", url))?;
+
+                if !status.success() {
+                    anyhow::bail!("git clone failed for {} @ {}", url, commit);
+                }
+
+                if is_sha {
+                    // Full clone — checkout the specific commit.
+                    let status = Command::new("git")
+                        .args(["checkout", commit])
+                        .current_dir(&clone_target)
+                        .status()
+                        .with_context(|| format!("checking out commit: {}", commit))?;
+
+                    if !status.success() {
+                        anyhow::bail!("git checkout failed for {}", commit);
+                    }
+                }
+
+                // Move contents from clone_target into work_dir.
+                for entry in std::fs::read_dir(&clone_target)? {
+                    let entry = entry?;
+                    let dest = work_dir.join(entry.file_name());
+                    std::fs::rename(entry.path(), dest)?;
+                }
+                std::fs::remove_dir_all(&clone_target).ok();
             }
         }
 
@@ -87,6 +136,7 @@ impl Backend for BaselineBackend {
         step: &Step,
     ) -> Result<StepResult> {
         let start = Instant::now();
+        let measure_start = measure::snapshot()?;
 
         let result = match &step.tool {
             ToolCall::Bash { command, timeout_ms } => {
@@ -102,6 +152,8 @@ impl Backend for BaselineBackend {
         };
 
         let wall_time = start.elapsed();
+        let measure_end = measure::snapshot()?;
+        let phase = measure::diff(&measure_start, &measure_end, wall_time);
         let tool_name = match &step.tool {
             ToolCall::Bash { .. } => "Bash",
             ToolCall::Read { .. } => "Read",
@@ -114,6 +166,10 @@ impl Backend for BaselineBackend {
                 step_index: index,
                 tool: tool_name.to_string(),
                 wall_time_ms: wall_time.as_millis() as u64,
+                cpu_user_ms: phase.cpu_user_ms,
+                cpu_sys_ms: phase.cpu_sys_ms,
+                disk_read_bytes: phase.disk_read_bytes,
+                disk_write_bytes: phase.disk_write_bytes,
                 success: true,
                 exit_code,
                 output_snippet: Some(truncate(&output, 500)),
@@ -123,6 +179,10 @@ impl Backend for BaselineBackend {
                 step_index: index,
                 tool: tool_name.to_string(),
                 wall_time_ms: wall_time.as_millis() as u64,
+                cpu_user_ms: phase.cpu_user_ms,
+                cpu_sys_ms: phase.cpu_sys_ms,
+                disk_read_bytes: phase.disk_read_bytes,
+                disk_write_bytes: phase.disk_write_bytes,
                 success: false,
                 exit_code: None,
                 output_snippet: None,
