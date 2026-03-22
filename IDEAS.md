@@ -85,6 +85,16 @@ For custom tooling (FUSE, command interceptor), use io_uring. Syscall overhead s
 ### Shared Memory for Common State
 Multiple rollouts on same repo share read-only state (AST caches, type info, dependency graphs) via `/dev/shm`.
 
+## WASM-Based Tool Execution
+
+**Status:** Explored, not prioritized. See [WASM_EXPLORATION.md](WASM_EXPLORATION.md) for full analysis.
+
+**Core idea:** Rewrite common agent tools (tsc, eslint, grep, etc.) as WASM modules. Get near-zero startup, perfect isolation, trivially snapshotable memory, and KB-level overhead per instance. Use LLMs to generate purpose-built WASM implementations from tool specifications rather than manually porting.
+
+**Why it's not prioritized for Phase 1-2:** WASM doesn't reduce CPU for equivalent work — it's actually ~1.2-2x slower than native. The real CPU wins come from caching (skip computation entirely) and deduplication (compute once, share results), which work regardless of execution substrate. WASM is primarily a density/isolation story, relevant in Phase 3 when packing 100K+ rollouts per machine matters.
+
+**When it becomes relevant:** If per-rollout memory overhead becomes the binding constraint, or if process startup CPU turns out to dominate (unlikely given caching), or if we need isolation stronger than namespaces but lighter than VMs.
+
 ## Training-Specific
 
 ### Tiered Fidelity
