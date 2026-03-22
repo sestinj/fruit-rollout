@@ -1,18 +1,29 @@
-mod environment;
+mod backend;
 mod measure;
 mod replay;
 mod report;
+mod swarm;
 mod trace;
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+
+use backend::baseline::BaselineBackend;
+use backend::cached::CachedBackend;
+use backend::Backend;
 
 #[derive(Parser)]
 #[command(name = "fruit-rollout", about = "Trace-based benchmark for RL rollout environments")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+}
+
+#[derive(Clone, ValueEnum)]
+enum BackendChoice {
+    Baseline,
+    Cached,
 }
 
 #[derive(Subcommand)]
@@ -23,7 +34,26 @@ enum Commands {
         #[arg(long)]
         trace: PathBuf,
 
+        /// Backend to use for environment setup and execution.
+        #[arg(long, value_enum, default_value = "baseline")]
+        backend: BackendChoice,
+
         /// Write results to this JSON file (default: stdout summary).
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+
+    /// Run multiple rollouts sequentially, showing cache/sharing benefits.
+    Swarm {
+        /// Paths to rollout JSON files.
+        #[arg(long, num_args = 1..)]
+        traces: Vec<PathBuf>,
+
+        /// Backend to use.
+        #[arg(long, value_enum, default_value = "baseline")]
+        backend: BackendChoice,
+
+        /// Write results to this JSON file.
         #[arg(long)]
         output: Option<PathBuf>,
     },
@@ -31,7 +61,7 @@ enum Commands {
     /// Print a report from one or more result JSON files.
     Report {
         /// Path to result JSON file(s).
-        #[arg(long)]
+        #[arg(long, num_args = 1..)]
         results: Vec<PathBuf>,
     },
 
@@ -47,39 +77,101 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Replay { trace, output } => cmd_replay(&trace, output.as_deref()),
+        Commands::Replay {
+            trace,
+            backend,
+            output,
+        } => cmd_replay(&trace, &backend, output.as_deref()),
+        Commands::Swarm {
+            traces,
+            backend,
+            output,
+        } => cmd_swarm(&traces, &backend, output.as_deref()),
         Commands::Report { results } => cmd_report(&results),
         Commands::Validate { trace } => cmd_validate(&trace),
     }
 }
 
-fn cmd_replay(trace_path: &PathBuf, output: Option<&std::path::Path>) -> Result<()> {
-    let json = std::fs::read_to_string(trace_path)
-        .with_context(|| format!("reading trace: {}", trace_path.display()))?;
-    let rollout: trace::Rollout =
-        serde_json::from_str(&json).context("parsing rollout JSON")?;
+fn make_backend(choice: &BackendChoice) -> Result<Box<dyn Backend>> {
+    match choice {
+        BackendChoice::Baseline => Ok(Box::new(BaselineBackend)),
+        BackendChoice::Cached => Ok(Box::new(CachedBackend::new()?)),
+    }
+}
+
+fn cmd_replay(
+    trace_path: &PathBuf,
+    backend_choice: &BackendChoice,
+    output: Option<&std::path::Path>,
+) -> Result<()> {
+    let rollout = load_rollout(trace_path)?;
+    let backend = make_backend(backend_choice)?;
 
     println!("Replaying rollout: {}", rollout.id);
-    println!(
-        "  Environment: {:?}",
-        match &rollout.environment.source {
-            trace::EnvSource::Null => "null (empty dir)".to_string(),
-            trace::EnvSource::LocalDir { path } => format!("local: {}", path),
-            trace::EnvSource::GitRepo { url, commit } => format!("git: {}@{}", url, commit),
-        }
-    );
-    println!("  Setup commands: {}", rollout.environment.setup_commands.len());
-    println!("  Trace steps: {}", rollout.trace.steps.len());
+    println!("  Backend: {}", backend.name());
+    print_env_info(&rollout);
     println!();
 
-    let result = replay::run(&rollout)?;
-
-    // Print summary.
+    let result = replay::run(&rollout, backend.as_ref())?;
     report::print_report(&[result.clone()]);
 
-    // Write JSON output if requested.
     if let Some(output_path) = output {
         let json = serde_json::to_string_pretty(&result)?;
+        std::fs::write(output_path, json)?;
+        println!("Results written to: {}", output_path.display());
+    }
+
+    Ok(())
+}
+
+fn cmd_swarm(
+    trace_paths: &[PathBuf],
+    backend_choice: &BackendChoice,
+    output: Option<&std::path::Path>,
+) -> Result<()> {
+    let mut rollouts = Vec::new();
+    for path in trace_paths {
+        rollouts.push(load_rollout(path)?);
+    }
+
+    let backend = make_backend(backend_choice)?;
+
+    println!(
+        "Swarm: {} rollouts with {} backend",
+        rollouts.len(),
+        backend.name()
+    );
+    println!();
+
+    let swarm_result = swarm::run(&rollouts, backend.as_ref())?;
+
+    // Print per-rollout results.
+    report::print_report(&swarm_result.results);
+
+    // Print swarm summary.
+    let total_setup: u64 = swarm_result.results.iter().map(|r| r.setup.wall_time_ms).sum();
+    let total_exec: u64 = swarm_result
+        .results
+        .iter()
+        .map(|r| r.execution.wall_time_ms)
+        .sum();
+    println!("=== Swarm Summary ===");
+    println!("  Rollouts:          {}", swarm_result.results.len());
+    println!("  Total wall time:   {}ms", swarm_result.total_wall_time_ms);
+    println!("  Sum of setup:      {}ms", total_setup);
+    println!("  Sum of execution:  {}ms", total_exec);
+    println!(
+        "  Avg setup/rollout: {}ms",
+        if swarm_result.results.is_empty() {
+            0
+        } else {
+            total_setup / swarm_result.results.len() as u64
+        }
+    );
+    println!();
+
+    if let Some(output_path) = output {
+        let json = serde_json::to_string_pretty(&swarm_result.results)?;
         std::fs::write(output_path, json)?;
         println!("Results written to: {}", output_path.display());
     }
@@ -101,19 +193,10 @@ fn cmd_report(result_paths: &[PathBuf]) -> Result<()> {
 }
 
 fn cmd_validate(trace_path: &PathBuf) -> Result<()> {
-    let json = std::fs::read_to_string(trace_path)
-        .with_context(|| format!("reading trace: {}", trace_path.display()))?;
-    let rollout: trace::Rollout =
-        serde_json::from_str(&json).context("parsing rollout JSON")?;
+    let rollout = load_rollout(trace_path)?;
 
     println!("Valid rollout: {}", rollout.id);
-    println!("  Environment source: {:?}", match &rollout.environment.source {
-        trace::EnvSource::Null => "null",
-        trace::EnvSource::LocalDir { .. } => "local_dir",
-        trace::EnvSource::GitRepo { .. } => "git_repo",
-    });
-    println!("  Setup commands: {}", rollout.environment.setup_commands.len());
-    println!("  Trace steps: {}", rollout.trace.steps.len());
+    print_env_info(&rollout);
     println!(
         "  Tools used: {:?}",
         rollout
@@ -129,4 +212,26 @@ fn cmd_validate(trace_path: &PathBuf) -> Result<()> {
             .collect::<std::collections::HashSet<_>>()
     );
     Ok(())
+}
+
+fn load_rollout(path: &PathBuf) -> Result<trace::Rollout> {
+    let json =
+        std::fs::read_to_string(path).with_context(|| format!("reading: {}", path.display()))?;
+    serde_json::from_str(&json).context("parsing rollout JSON")
+}
+
+fn print_env_info(rollout: &trace::Rollout) {
+    println!(
+        "  Environment: {}",
+        match &rollout.environment.source {
+            trace::EnvSource::Null => "null (empty dir)".to_string(),
+            trace::EnvSource::LocalDir { path } => format!("local: {}", path),
+            trace::EnvSource::GitRepo { url, commit } => format!("git: {}@{}", url, commit),
+        }
+    );
+    println!(
+        "  Setup commands: {}",
+        rollout.environment.setup_commands.len()
+    );
+    println!("  Trace steps: {}", rollout.trace.steps.len());
 }
