@@ -1,4 +1,5 @@
 mod backend;
+mod extract;
 mod measure;
 mod replay;
 mod report;
@@ -11,6 +12,8 @@ use std::path::PathBuf;
 
 use backend::baseline::BaselineBackend;
 use backend::cached::CachedBackend;
+use backend::hardlink::HardlinkBackend;
+use backend::overlayfs::OverlayfsBackend;
 use backend::Backend;
 
 #[derive(Parser)]
@@ -24,6 +27,8 @@ struct Cli {
 enum BackendChoice {
     Baseline,
     Cached,
+    Hardlink,
+    Overlayfs,
 }
 
 #[derive(Subcommand)]
@@ -65,6 +70,18 @@ enum Commands {
         results: Vec<PathBuf>,
     },
 
+    /// Extract rollout traces from Claude Code session JSONL files.
+    Extract {
+        /// Directory containing JSONL session files (e.g. ~/.claude/projects/<slug>/).
+        /// If not specified, searches all Claude Code project dirs.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+
+        /// Output directory for extracted rollout JSON files.
+        #[arg(long, default_value = "traces")]
+        out: PathBuf,
+    },
+
     /// Validate a rollout JSON file without executing it.
     Validate {
         /// Path to the rollout JSON file.
@@ -88,6 +105,7 @@ fn main() -> Result<()> {
             output,
         } => cmd_swarm(&traces, &backend, output.as_deref()),
         Commands::Report { results } => cmd_report(&results),
+        Commands::Extract { dir, out } => cmd_extract(dir.as_deref(), &out),
         Commands::Validate { trace } => cmd_validate(&trace),
     }
 }
@@ -96,6 +114,8 @@ fn make_backend(choice: &BackendChoice) -> Result<Box<dyn Backend>> {
     match choice {
         BackendChoice::Baseline => Ok(Box::new(BaselineBackend)),
         BackendChoice::Cached => Ok(Box::new(CachedBackend::new()?)),
+        BackendChoice::Hardlink => Ok(Box::new(HardlinkBackend::new()?)),
+        BackendChoice::Overlayfs => Ok(Box::new(OverlayfsBackend::new()?)),
     }
 }
 
@@ -189,6 +209,42 @@ fn cmd_report(result_paths: &[PathBuf]) -> Result<()> {
         results.push(result);
     }
     report::print_report(&results);
+    Ok(())
+}
+
+fn cmd_extract(dir: Option<&std::path::Path>, out: &PathBuf) -> Result<()> {
+    let dirs: Vec<PathBuf> = if let Some(d) = dir {
+        vec![d.to_path_buf()]
+    } else {
+        let project_dirs = extract::find_project_dirs()?;
+        if project_dirs.is_empty() {
+            anyhow::bail!("No Claude Code project directories found. Use --dir to specify one.");
+        }
+        println!("Found {} project directories", project_dirs.len());
+        project_dirs
+    };
+
+    std::fs::create_dir_all(out)?;
+
+    let mut total = 0;
+    for d in &dirs {
+        println!("Extracting from: {}", d.display());
+        let rollouts = extract::extract_from_dir(d)?;
+        for rollout in &rollouts {
+            let filename = format!("{}.json", rollout.id);
+            let path = out.join(&filename);
+            let json = serde_json::to_string_pretty(rollout)?;
+            std::fs::write(&path, json)?;
+            println!(
+                "  {} ({} steps)",
+                filename,
+                rollout.trace.steps.len()
+            );
+            total += 1;
+        }
+    }
+
+    println!("\nExtracted {} rollouts to {}", total, out.display());
     Ok(())
 }
 

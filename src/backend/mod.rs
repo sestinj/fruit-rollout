@@ -5,6 +5,8 @@ use crate::trace::{EnvironmentSpec, PhaseResult, Step, StepResult};
 
 pub mod baseline;
 pub mod cached;
+pub mod hardlink;
+pub mod overlayfs;
 
 /// A materialized environment that tool calls execute against.
 pub trait Environment {
