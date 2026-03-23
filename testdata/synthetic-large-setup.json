@@ -1,0 +1,45 @@
+{
+  "id": "synthetic-large-setup",
+  "environment": {
+    "source": { "type": "null" },
+    "setup_commands": [
+      "mkdir -p src lib/utils lib/models lib/views lib/controllers",
+      "for i in $(seq 1 500); do dd if=/dev/urandom of=lib/mod_$i.dat bs=1024 count=4 2>/dev/null; done",
+      "for i in $(seq 1 50); do echo 'export const util_'$i' = () => {};' > lib/utils/util_$i.ts; done",
+      "for i in $(seq 1 50); do echo 'export class Model'$i' {}' > lib/models/model_$i.ts; done",
+      "echo '{\"name\": \"big-project\", \"version\": \"1.0.0\"}' > package.json",
+      "echo 'setup complete' > .setup_done"
+    ],
+    "env_vars": {},
+    "tools_required": []
+  },
+  "trace": {
+    "session_id": "test-session-004",
+    "steps": [
+      {
+        "tool": { "type": "read", "path": "package.json" }
+      },
+      {
+        "tool": { "type": "read", "path": "lib/utils/util_1.ts" }
+      },
+      {
+        "tool": { "type": "write", "path": "src/index.ts", "content": "import { util_1 } from '../lib/utils/util_1';\n\nconsole.log('hello');\n" }
+      },
+      {
+        "tool": { "type": "bash", "command": "ls lib/ | wc -l" }
+      },
+      {
+        "tool": { "type": "bash", "command": "du -sh ." }
+      },
+      {
+        "tool": { "type": "edit", "path": "src/index.ts", "old_string": "console.log('hello');", "new_string": "console.log('hello from fruit-rollout');" }
+      },
+      {
+        "tool": { "type": "bash", "command": "cat src/index.ts" }
+      }
+    ]
+  },
+  "metadata": {
+    "description": "Trace with 600+ files in setup. Makes the difference between copy, hardlink, and overlayfs visible."
+  }
+}

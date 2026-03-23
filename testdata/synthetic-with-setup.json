@@ -1,0 +1,45 @@
+{
+  "id": "synthetic-with-setup",
+  "environment": {
+    "source": { "type": "null" },
+    "setup_commands": [
+      "mkdir -p src lib",
+      "for i in $(seq 1 100); do echo \"module $i\" > lib/mod_$i.txt; done",
+      "echo '{\"name\": \"test-project\", \"version\": \"1.0.0\"}' > package.json",
+      "python3 -c \"import hashlib; [hashlib.sha256(bytes(i)) for i in range(50000)]\"",
+      "echo 'setup complete' > .setup_done"
+    ],
+    "env_vars": {},
+    "tools_required": ["python3"]
+  },
+  "trace": {
+    "session_id": "test-session-003",
+    "steps": [
+      {
+        "tool": { "type": "read", "path": ".setup_done" }
+      },
+      {
+        "tool": { "type": "read", "path": "package.json" }
+      },
+      {
+        "tool": { "type": "write", "path": "src/main.py", "content": "import os\n\ndef count_modules():\n    return len([f for f in os.listdir('lib') if f.startswith('mod_')])\n\nif __name__ == '__main__':\n    print(f'Found {count_modules()} modules')\n" }
+      },
+      {
+        "tool": { "type": "bash", "command": "python3 src/main.py" },
+        "expected": { "exit_code": 0, "output_contains": "Found 100 modules" }
+      },
+      {
+        "tool": { "type": "bash", "command": "wc -l lib/*.txt | tail -1" }
+      },
+      {
+        "tool": { "type": "edit", "path": "src/main.py", "old_string": "count_modules()", "new_string": "count_modules()} modules in lib/'" }
+      },
+      {
+        "tool": { "type": "bash", "command": "python3 src/main.py" }
+      }
+    ]
+  },
+  "metadata": {
+    "description": "Trace with non-trivial setup: creates 100 files, runs Python computation. Demonstrates cache benefit when the same env is reused."
+  }
+}

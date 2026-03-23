@@ -1,0 +1,22 @@
+{
+  "id": "git-repo-test",
+  "environment": {
+    "source": {
+      "type": "local_dir",
+      "path": "/home/user/fruit-rollout"
+    },
+    "setup_commands": [],
+    "env_vars": {},
+    "tools_required": []
+  },
+  "trace": {
+    "steps": [
+      { "tool": { "type": "bash", "command": "ls -la" } },
+      { "tool": { "type": "read", "path": "CLAUDE.md" } },
+      { "tool": { "type": "bash", "command": "wc -l src/*.rs" } }
+    ]
+  },
+  "metadata": {
+    "description": "Test trace using local dir source"
+  }
+}
