@@ -1,4 +1,5 @@
 mod backend;
+mod cache_rules;
 mod extract;
 mod measure;
 mod profile;
@@ -206,6 +207,7 @@ fn cmd_profiles() -> Result<()> {
         name: "custom-example".to_string(),
         backend: profile::BackendConfig::Overlayfs,
         scheduling: profile::SchedulingConfig::Wave { concurrency: 8 },
+        step_cache: None,
     };
     println!("{}", serde_json::to_string_pretty(&example)?);
     Ok(())

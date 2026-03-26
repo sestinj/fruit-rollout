@@ -1,0 +1,36 @@
+{
+  "id": "step-cache-test",
+  "environment": {
+    "source": { "type": "local_dir", "path": "testdata/sample-repo" },
+    "setup_commands": [],
+    "env_vars": {},
+    "tools_required": []
+  },
+  "trace": {
+    "session_id": "test-step-cache",
+    "steps": [
+      {
+        "tool": { "type": "bash", "command": "npm test" },
+        "expected": { "exit_code": 0 }
+      },
+      {
+        "tool": { "type": "bash", "command": "npm test" },
+        "expected": { "exit_code": 0 }
+      },
+      {
+        "tool": { "type": "edit", "path": "src/index.ts", "old_string": "return a + b;", "new_string": "return a + b; // modified" }
+      },
+      {
+        "tool": { "type": "bash", "command": "npm test" },
+        "expected": { "exit_code": 0 }
+      },
+      {
+        "tool": { "type": "bash", "command": "npm test" },
+        "expected": { "exit_code": 0 }
+      }
+    ]
+  },
+  "metadata": {
+    "description": "Test trace for step cache: two identical npm test calls, then an edit, then two more identical calls."
+  }
+}

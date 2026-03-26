@@ -41,13 +41,16 @@ pub fn print_report(results: &[RolloutResult]) {
                 String::new()
             };
 
+            let cached_tag = if step.cached { " [CACHED]" } else { "" };
+
             println!(
-                "    [{}] {}{} - {}ms{}{}",
+                "    [{}] {}{} - {}ms{}{}{}",
                 step.step_index,
                 step.tool,
                 exit,
                 step.wall_time_ms,
                 resources,
+                cached_tag,
                 if status == "FAIL" {
                     format!(" - {}", step.error.as_deref().unwrap_or("unknown error"))
                 } else {
@@ -100,6 +103,15 @@ pub fn print_swarm_summary(sr: &SwarmResult) {
             + r.execution.cpu_user_ms + r.execution.cpu_sys_ms
     }).sum();
 
+    // Count step cache hits/misses across all rollouts.
+    let cached_steps: usize = sr.results.iter()
+        .flat_map(|r| &r.step_results)
+        .filter(|s| s.cached)
+        .count();
+    let total_steps: usize = sr.results.iter()
+        .map(|r| r.step_results.len())
+        .sum();
+
     println!("--- Summary ---");
     println!("  Profile:           {}", sr.profile);
     println!("  Rollouts:          {}", sr.results.len());
@@ -115,6 +127,14 @@ pub fn print_swarm_summary(sr: &SwarmResult) {
             total_setup / sr.results.len() as u64
         }
     );
+    if cached_steps > 0 {
+        println!(
+            "  Step cache:        {}/{} steps cached ({:.0}%)",
+            cached_steps,
+            total_steps,
+            cached_steps as f64 / total_steps as f64 * 100.0
+        );
+    }
     println!();
 }
 

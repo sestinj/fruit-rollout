@@ -152,4 +152,7 @@ pub struct StepResult {
     pub exit_code: Option<i32>,
     pub output_snippet: Option<String>,
     pub error: Option<String>,
+    /// Whether this result came from the step cache (no real execution).
+    #[serde(default)]
+    pub cached: bool,
 }

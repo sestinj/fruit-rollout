@@ -8,6 +8,7 @@ pub mod cached;
 pub mod git_cache;
 pub mod hardlink;
 pub mod overlayfs;
+pub mod step_cache;
 
 /// A materialized environment that tool calls execute against.
 ///

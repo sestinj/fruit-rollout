@@ -33,7 +33,9 @@ use crate::backend::baseline::BaselineBackend;
 use crate::backend::cached::CachedBackend;
 use crate::backend::hardlink::HardlinkBackend;
 use crate::backend::overlayfs::OverlayfsBackend;
+use crate::backend::step_cache::StepCacheBackend;
 use crate::backend::Backend;
+use crate::cache_rules::{CacheRuleConfig, CacheRuleSet};
 use crate::strategy::{Parallel, Sequential, Strategy, Wave};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +48,19 @@ pub struct Profile {
 
     /// Scheduling configuration.
     pub scheduling: SchedulingConfig,
+
+    /// Optional step-level command result caching.
+    /// When present, wraps the backend with a StepCacheBackend decorator.
+    #[serde(default)]
+    pub step_cache: Option<StepCacheConfig>,
+}
+
+/// Configuration for step-level command result caching.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StepCacheConfig {
+    /// Cache rules. If empty, uses built-in defaults for common tools.
+    #[serde(default)]
+    pub rules: Vec<CacheRuleConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,11 +90,23 @@ pub enum SchedulingConfig {
 impl Profile {
     /// Build the backend for this profile.
     pub fn make_backend(&self) -> Result<Arc<dyn Backend>> {
-        match &self.backend {
-            BackendConfig::Baseline => Ok(Arc::new(BaselineBackend)),
-            BackendConfig::Cached => Ok(Arc::new(CachedBackend::new()?)),
-            BackendConfig::Hardlink => Ok(Arc::new(HardlinkBackend::new()?)),
-            BackendConfig::Overlayfs => Ok(Arc::new(OverlayfsBackend::new()?)),
+        let base: Arc<dyn Backend> = match &self.backend {
+            BackendConfig::Baseline => Arc::new(BaselineBackend),
+            BackendConfig::Cached => Arc::new(CachedBackend::new()?),
+            BackendConfig::Hardlink => Arc::new(HardlinkBackend::new()?),
+            BackendConfig::Overlayfs => Arc::new(OverlayfsBackend::new()?),
+        };
+
+        // Optionally wrap with step-level command caching.
+        if let Some(step_cache_config) = &self.step_cache {
+            let rules = if step_cache_config.rules.is_empty() {
+                CacheRuleSet::default_rules()?
+            } else {
+                CacheRuleSet::from_configs(&step_cache_config.rules)?
+            };
+            Ok(Arc::new(StepCacheBackend::new(base, rules)))
+        } else {
+            Ok(base)
         }
     }
 
@@ -147,6 +174,12 @@ const BUILTIN_NAMES: &[&str] = &[
     "overlayfs-parallel-4",
     "overlayfs-wave-8",
     "overlayfs-wave-16",
+    // Step-cached variants: append +stepcache to any profile name.
+    "baseline-seq+stepcache",
+    "cached-seq+stepcache",
+    "cached-wave-4+stepcache",
+    "overlayfs-wave-4+stepcache",
+    "overlayfs-wave-8+stepcache",
 ];
 
 /// List all built-in profile names.
@@ -155,8 +188,15 @@ pub fn list_builtins() -> &'static [&'static str] {
 }
 
 fn builtin(name: &str) -> Option<Profile> {
+    // Check for +stepcache suffix.
+    let (base_name, use_step_cache) = if let Some(base) = name.strip_suffix("+stepcache") {
+        (base, true)
+    } else {
+        (name, false)
+    };
+
     // Parse pattern: <backend>-<strategy>[-<concurrency>]
-    let parts: Vec<&str> = name.splitn(3, '-').collect();
+    let parts: Vec<&str> = base_name.splitn(3, '-').collect();
     if parts.len() < 2 {
         return None;
     }
@@ -185,9 +225,16 @@ fn builtin(name: &str) -> Option<Profile> {
         }
     };
 
+    let step_cache = if use_step_cache {
+        Some(StepCacheConfig { rules: vec![] }) // empty = use default rules
+    } else {
+        None
+    };
+
     Some(Profile {
         name: name.to_string(),
         backend,
         scheduling,
+        step_cache,
     })
 }

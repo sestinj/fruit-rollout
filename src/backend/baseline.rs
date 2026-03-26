@@ -135,6 +135,7 @@ impl Backend for BaselineBackend {
                 exit_code,
                 output_snippet: Some(truncate(&output, 500)),
                 error: None,
+                cached: false,
             }),
             Err(e) => Ok(StepResult {
                 step_index: index,
@@ -148,6 +149,7 @@ impl Backend for BaselineBackend {
                 exit_code: None,
                 output_snippet: None,
                 error: Some(e.to_string()),
+                cached: false,
             }),
         }
     }
