@@ -2,11 +2,11 @@
 
 ## Context
 
-Make RL coding agent rollouts cheaper by measuring where CPU goes. Need a benchmark before optimizing — extract real traces from Claude Code sessions, replay them, measure resources.
+Make RL coding agent rollouts cheaper by measuring where CPU/memory/disk goes under concurrency, then building optimized backends that share resources across concurrent sandboxes. Production systems like prime-rl run 256 sandboxes/node with zero sharing — each gets its own full filesystem, dependencies, and repo copy. The optimization target is the **amortization ratio**: N concurrent rollouts should cost far less than N × single.
 
 ## Root Cause
 
-No tooling exists to extract agent tool-call sequences from Claude Code and replay them under measurement. Without this, optimization is guesswork.
+No tooling exists to benchmark the *per-rollout resource cost* of sandbox environments under concurrency, or to compare alternative backends (overlayfs, shared caches, warm pools) against the naive baseline. Without this, optimization is guesswork. The prime-rl ecosystem focuses entirely on GPU throughput metrics (MFU, tokens/sec) — environment CPU cost isn't even measured.
 
 ## Key Insight: A Rollout Is More Than Tool Calls
 
@@ -191,12 +191,28 @@ Goal: Get something running end-to-end so we can see real numbers.
 ## Phase 2: Optimization Backends (future)
 
 Once baseline measurement works, build alternative backends:
-- **overlayfs** — CoW filesystem, shared read-only base layers
-- **cached** — content-addressable package store, compilation cache
-- **pooled** — pre-warmed environment pool, reset-and-reuse
+- **overlayfs** — CoW filesystem, shared read-only base layers. 256 sandboxes on the same node share a single base image; each gets a thin writable upper layer. This is where the biggest memory/disk savings live.
+- **cached** — content-addressable package store, compilation cache. `npm install` with the same lockfile hits a shared cache instead of downloading + extracting again.
+- **pooled** — pre-warmed environment pool, reset-and-reuse. Instead of create/destroy per rollout, reset a warm environment to a snapshot. PrimeIntellect does warm *pod* pools but not warm *filesystem* pools with reset.
 
-Each backend implements the same trait. Swarm mode benchmarks them against baseline using identical traces.
+Each backend implements the same trait. Swarm mode benchmarks them against baseline using identical traces. The key comparison is the amortization ratio at N=256 (matching prime-rl's per-node concurrency).
 
-## Phase 3: Production System (future)
+## Phase 3: Sandbox Service (future)
 
-Rollout environment service. Takes rollout specs via API, runs them against optimized backends, returns results. Scales to thousands of concurrent rollouts.
+A drop-in sandbox execution service compatible with the `verifiers` / `prime-sandboxes` protocol:
+
+```
+create_sandbox(cpu, mem, disk) → sandbox_id
+execute_command(sandbox_id, command, working_dir, timeout) → stdout, stderr, exit_code
+destroy_sandbox(sandbox_id)
+```
+
+This is the actual interface used by prime-rl's `SandboxEnv`. If we can serve this API backed by overlayfs + shared caches + warm pools, we plug directly into the existing ecosystem. The target: same correctness, 5-10x lower per-node resource usage at 256 concurrent sandboxes.
+
+### Integration Point
+
+prime-rl's architecture makes this straightforward to adopt:
+- `env_server.py` spawns a `ZMQEnvServer` from the `verifiers` library
+- `SandboxEnv.setup_state()` calls `CreateSandboxRequest` via the `prime-sandboxes` SDK
+- `SandboxEnv.bash()` calls `execute_command` on the sandbox
+- We replace the backend behind this SDK — the orchestrator, inference, and training code are unchanged
