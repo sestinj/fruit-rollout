@@ -98,7 +98,7 @@ impl GitMirrorCache {
     /// Subsequent calls: `git clone --local` from mirror (~16ms).
     pub fn clone_to(&self, url: &str, commit: &str, target_dir: &Path) -> Result<()> {
         let mirror_path = self.ensure_mirror(url, commit)?;
-        let is_sha = commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit());
+        let is_sha = commit.chars().all(|c| c.is_ascii_hexdigit()) && commit.len() >= 7;
 
         // Clone from local mirror. `--local` is the default for local paths
         // and uses hardlinks for the object store. We don't use --depth here
@@ -154,7 +154,7 @@ impl GitMirrorCache {
             // add ~400ms of network round-trip per rollout, completely negating
             // the mirror benefit. We only fetch when strictly necessary.
             let is_sha =
-                commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit());
+                commit.chars().all(|c| c.is_ascii_hexdigit()) && commit.len() >= 7;
 
             let needs_fetch = if is_sha {
                 // Check if this exact commit exists in the mirror.
