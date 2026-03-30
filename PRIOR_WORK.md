@@ -176,3 +176,83 @@ Best architectural overview of the agentic RL systems landscape.
 - Shared package caches across concurrent rollouts
 - Reset-and-reuse environment pools (not just warm startup pools)
 - Unified measurement framework for per-rollout CPU/memory/disk cost
+
+---
+
+## Benchmark metrics
+
+The metrics below are what prior work uses to evaluate sandbox/environment infrastructure. We should measure all of these so we can compare directly and avoid optimizing one dimension while regressing on others.
+
+### Per-environment metrics
+
+| Metric | Unit | Who measures it | Why it matters |
+|--------|------|----------------|----------------|
+| **Storage per instance** | MB | SWE-MiniSandbox (0.27 MB/task SWE-smith, 178 MB/task SWE-bench Verified), RepoForge (1.4 GB baseline → 102 MB optimized) | Storage explodes at N=256+. Determines how many envs fit on a node. |
+| **Environment prep time** | seconds | SWE-MiniSandbox (23.6s vs 88.9s Docker), RepoForge (58s vs 537s Docker build) | Directly gates rollout start. Dominates failed iterations. |
+| **Per-command execution latency** | seconds | ProRL (0.42s optimized vs 0.78s with tmux), PrimeIntellect (2.5s via K8s API vs sub-second direct) | Per-step overhead × dozens of steps per rollout. Adds up. |
+| **Memory per running instance** | MB | SWE-MiniSandbox (implicit), RepoForge (~7 GB per running container baseline) | At N=256, determines RAM ceiling. CoW/sharing directly reduces this. |
+| **Timeout/failure rate per instance** | count | SWE-MiniSandbox (0.31-0.39 vs 0.83-0.93 Docker), RollArt (~10% of iterations) | Failures dominate aggregate training time. Lower = more stable training. |
+| **Reward computation time** | seconds | SWE-MiniSandbox (10-11s vs 15-16s Docker) | Includes test suite execution. Often the longest single step. |
+
+### Concurrency/scaling metrics
+
+| Metric | Unit | Who measures it | Why it matters |
+|--------|------|----------------|----------------|
+| **Amortization ratio** | ratio (N×single / actual-N) | fruit-rollout (our key metric), implied by all others | The core question: how much cheaper is N concurrent vs N × single? |
+| **Prep time at N=128** | seconds | SWE-MiniSandbox (20.1s vs 87.5s Docker) | Mid-scale concurrency. I/O contention starts to matter. |
+| **Prep time at N=256** | seconds | SWE-MiniSandbox (116.3s vs 123.8s Docker, single node) | High concurrency. Both approaches converge due to I/O ceiling. |
+| **Prep time at N=256 (multi-node)** | seconds | SWE-MiniSandbox (20.7s on 2 nodes vs 113.7s Docker) | Multi-node scaling. Namespace approach scales linearly; Docker doesn't. |
+| **I/O bandwidth utilization** | MB/s | SWE-MiniSandbox (modeled at ~2000 MB/s budget) | The actual ceiling at high concurrency. |
+| **Kernel overhead fraction** | % of prep time | SWE-MiniSandbox (35.3% from namespace/mount/chroot) | Irreducible cost of isolation. Sets the floor for any namespace-based approach. |
+| **Total storage at N concurrent** | GB | RepoForge (896 GB at N=128 Docker, >10 TB at N=7304) | Disk capacity planning. CoW/dedup directly reduces this. |
+
+### System-level / training integration metrics
+
+| Metric | Unit | Who measures it | Why it matters |
+|--------|------|----------------|----------------|
+| **Rollout throughput** | instances/sec | ProRL (0.37 inst/s), RollArt (2.65-4.58× over sync) | End-to-end measure of how fast the environment layer feeds training. |
+| **GPU utilization** | % | ProRL (78% with load balancing, 42% without), RollArt (7.4% reward GPU → 88% serverless) | Environment bottlenecks show up as GPU idle time. |
+| **Training iteration time** | seconds | RollArt (365.7s success, 513.3s failure) | The metric the trainer cares about. Env overhead is a component. |
+| **Weight sync latency** | seconds | RollArt (6.9-29.6s TCP, 5.5-9.4s RDMA depending on model size) | Not our layer, but determines how much latency budget the env layer has. |
+| **env.reset success rate** | % | RollArt (>99.99% after caching fix) | Reliability metric. Failed resets are the #1 training destabilizer. |
+| **Time breakdown** | % | RollArt (54% generation, 23% training, 15% env init, 8% other — successful iterations) | Where the wall time actually goes. Our target is the env init fraction. |
+| **Data staleness** | policy versions behind | AReaL (η=4-8 is safe, unbounded hurts) | Async training tolerance. Faster envs → less staleness → better training signal. |
+| **End-to-end training speedup** | × | AReaL (1.49-2.77× over sync), RollArt (2.05× over veRL+) | The metric that matters for cost. |
+
+### Metrics we should add (not measured by prior work)
+
+| Metric | Unit | Why |
+|--------|------|-----|
+| **CoW page fault overhead** | microseconds | overlayfs adds copy-on-write page faults on first write. Need to measure this is negligible vs I/O savings. |
+| **Shared layer hit rate** | % of file reads served from shared lower layer | Measures how effectively CoW sharing works for real traces. |
+| **Environment reset time** | milliseconds | Time to reset a warm environment (clear upper layer, reset state) vs full teardown+rebuild. The pooling payoff. |
+| **Cache hit rate** | % of tool calls served from cache | Content-addressable caching effectiveness across concurrent rollouts. |
+| **Dependency dedup ratio** | ratio | Unique bytes stored / total bytes referenced across N environments. Measures content-addressable dedup effectiveness. |
+| **Peak I/O bandwidth per env** | MB/s | Per-environment I/O demand, to model when the I/O ceiling binds. |
+
+---
+
+## Ideas from prior work
+
+### Dependency graph optimization (extends RepoForge's image merging)
+
+RepoForge achieved 14x storage reduction by merging thousands of Docker images into 937 shared images and installing only what each task needs. This can be pushed further:
+
+**The idea**: Build a dependency graph across all environment specs in a training run. Packages form a DAG (e.g., `react` depends on `loose-envify` depends on `js-tokens`). Instead of per-environment `node_modules/`, construct a global content-addressable package store (like pnpm's) and create per-environment views as read-only bind mounts with only the needed subset.
+
+**Why it compounds with CoW**: The overlayfs lower layer contains the shared dependency tree. Each rollout's upper layer only materializes files the agent actually modifies. Combined with the dependency graph, you get:
+1. One copy of each package version on disk (content-addressed)
+2. Per-environment views constructed as bind mounts (zero copy)
+3. Agent writes captured in thin CoW upper layer
+4. Reset = drop upper layer, remount (milliseconds)
+
+**How to build it**:
+- Parse `package-lock.json` / `requirements.txt` / `Cargo.lock` from environment specs
+- Build a union dependency graph across all concurrent environments
+- Pre-populate a content-addressable store keyed by `hash(package-name, version, platform)`
+- Construct per-environment filesystem views with hardlinks or bind mounts from the store
+- Measure the dedup ratio: total referenced bytes / unique stored bytes
+
+This is essentially pnpm's architecture applied to the rollout environment layer, but across all concurrent rollouts on a node rather than within a single project.
+
+**Expected impact**: SWE-bench environments are heavily Python (pip/conda). A single training run might have 256 environments all needing slightly different subsets of the same ~50 popular packages. Content-addressed dedup should reduce package storage from O(N × packages) to O(unique_packages), with per-environment views as metadata-only operations.
