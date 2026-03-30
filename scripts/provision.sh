@@ -48,6 +48,9 @@ apt-get install -y -qq \
   htop \
   iotop \
   sysstat \
+  fio \
+  blktrace \
+  bpftrace \
   linux-tools-common \
   linux-tools-$(uname -r) 2>/dev/null || true  # perf tools, may not exist for all kernels
 
@@ -161,6 +164,19 @@ if [[ -f /sys/fs/cgroup/cgroup.controllers ]]; then
 else
   echo "    cgroups v1 (v2 preferred but not required)"
 fi
+
+echo "  Measuring disk I/O baseline (NVMe throughput)..."
+FIO_RESULT=$(fio --name=seqread --rw=read --bs=1M --size=256M --numjobs=1 \
+  --runtime=5 --time_based --directory=/tmp --minimal 2>/dev/null | cut -d';' -f7)
+if [[ -n "$FIO_RESULT" ]]; then
+  green "    Sequential read: $((FIO_RESULT / 1024)) MB/s"
+fi
+FIO_RESULT=$(fio --name=randread --rw=randread --bs=4k --size=256M --numjobs=4 \
+  --runtime=5 --time_based --directory=/tmp --minimal 2>/dev/null | cut -d';' -f7)
+if [[ -n "$FIO_RESULT" ]]; then
+  green "    Random 4K read (4 jobs): $((FIO_RESULT / 1024)) MB/s"
+fi
+rm -f /tmp/seqread.* /tmp/randread.* 2>/dev/null
 
 echo "  Running quick baseline benchmark (5 traces, concurrency=2)..."
 SAMPLE_TRACES=$(ls "$TRACES_DIR/kwai/"*.json 2>/dev/null | head -5 | tr '\n' ' ')
