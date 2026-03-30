@@ -188,6 +188,40 @@ Goal: Get something running end-to-end so we can see real numbers.
 - Swarm mode — need single replay working first
 - Cross-platform measurement — Linux only for now
 
+## Validation Plan
+
+How to prove the value proposition without running a full GPU training loop.
+
+### Step 0: Trace corpus from public data (free, immediate)
+
+Download the [Kwai-Klear/SWE-smith-mini_swe_agent_plus-trajectories-66k](https://huggingface.co/datasets/Kwai-Klear/SWE-smith-mini_swe_agent_plus-trajectories-66k) dataset. This uses the **exact same agent scaffold** (mini-swe-agent-plus) that PrimeIntellect uses for INTELLECT-3 training. Each assistant message is one bash command. Write a converter from this format to our rollout format:
+
+```
+HuggingFace trajectory → { instance_id → EnvironmentSpec (repo + commit from SWE-bench), messages → Trace (sequence of bash commands) }
+```
+
+Also grab [nebius/SWE-agent-trajectories](https://huggingface.co/datasets/nebius/SWE-agent-trajectories) (80K, 1.1 GB) and [nebius/SWE-rebench-openhands-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories) (67K, 2 GB) for format diversity. Total: ~213K real agent rollouts.
+
+### Step 1: Docker environments (free, ~67 GB disk)
+
+Pull the [Epoch AI SWE-bench Docker images](https://github.com/epoch-research/SWE-bench) — 67 GB for all 2,290 instances, MIT licensed. These are the actual repo environments the trajectories ran against. Now we have traces + environments = complete replayable rollouts.
+
+### Step 2: Baseline measurement at concurrency (free, existing hardware)
+
+Replay traces through our baseline backend at N=1, N=64, N=256. Measure per-rollout CPU, memory, disk, wall time. Compute the amortization ratio (total resources at N vs N × single). This establishes the "Docker baseline" that matches how prime-rl runs today.
+
+### Step 3: Optimized backends comparison (free)
+
+Replay the same traces through overlayfs/cached/pooled backends. Compare amortization ratios. The target benchmark to beat is SWE-MiniSandbox's published numbers (5% storage, 27% setup time vs Docker).
+
+### Step 4: Live validation (optional, $50-200)
+
+Run [OpenHands](https://github.com/All-Hands-AI/OpenHands) evaluation on 50-100 SWE-bench Verified instances (~$3/instance) to generate traces with full per-step timing. Or use `verifiers` + a cheap local model (Qwen3-0.6B on 1 GPU) via `prime eval run` to generate traces that match the exact prime-rl protocol.
+
+### Step 5: Integration test (optional, requires GPU cluster)
+
+Run prime-rl's `qwen30b_swe` example with our backend replacing `prime-sandboxes`. This is the full end-to-end validation. Only needed once the optimized backends are working and the amortization ratio is proven.
+
 ## Phase 2: Optimization Backends (future)
 
 Once baseline measurement works, build alternative backends:
