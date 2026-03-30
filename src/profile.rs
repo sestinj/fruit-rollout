@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 use crate::backend::baseline::BaselineBackend;
 use crate::backend::cached::CachedBackend;
+use crate::backend::docker::DockerBackend;
 use crate::backend::hardlink::HardlinkBackend;
 use crate::backend::overlayfs::OverlayfsBackend;
 use crate::backend::Backend;
@@ -59,6 +60,11 @@ pub enum BackendConfig {
     Hardlink,
     /// Cache as overlayfs lower layer, mount on reuse (no per-file work).
     Overlayfs,
+    /// Each rollout runs in its own Docker container. Matches production RL systems.
+    Docker {
+        #[serde(default)]
+        image: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +86,9 @@ impl Profile {
             BackendConfig::Cached => Ok(Arc::new(CachedBackend::new()?)),
             BackendConfig::Hardlink => Ok(Arc::new(HardlinkBackend::new()?)),
             BackendConfig::Overlayfs => Ok(Arc::new(OverlayfsBackend::new()?)),
+            BackendConfig::Docker { ref image } => Ok(Arc::new(DockerBackend {
+                image: image.clone(),
+            })),
         }
     }
 
@@ -147,6 +156,8 @@ const BUILTIN_NAMES: &[&str] = &[
     "overlayfs-parallel-4",
     "overlayfs-wave-8",
     "overlayfs-wave-16",
+    "docker-seq",
+    "docker-wave-4",
 ];
 
 /// List all built-in profile names.
@@ -166,6 +177,7 @@ fn builtin(name: &str) -> Option<Profile> {
         "cached" => BackendConfig::Cached,
         "hardlink" => BackendConfig::Hardlink,
         "overlayfs" => BackendConfig::Overlayfs,
+        "docker" => BackendConfig::Docker { image: None },
         _ => return None,
     };
 
