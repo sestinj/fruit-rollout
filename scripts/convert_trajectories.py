@@ -430,7 +430,10 @@ def main():
 
         converted += 1
         if converted % 1000 == 0:
-            print(f"  Converted {converted}/{total} (skipped {skipped})", file=sys.stderr)
+            if args.limit:
+                print(f"  Converted {converted}/{args.limit} (skipped {skipped})", file=sys.stderr)
+            else:
+                print(f"  Converted {converted} (skipped {skipped})", file=sys.stderr)
 
     if args.single_file and all_rollouts:
         out_path = out_dir / f"{args.dataset}-rollouts.json"
