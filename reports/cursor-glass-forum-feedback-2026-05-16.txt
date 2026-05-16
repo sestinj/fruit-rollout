@@ -1,0 +1,136 @@
+Cursor Community Forum — Glass / Agents Window feedback
+========================================================
+Source: https://forum.cursor.com/search?q=glass (sorted by latest post; "50+ results" at time of fetch)
+Compiled: 2026-05-16 (automation)
+
+NOTE ON COUNTS
+--------------
+Each count is the number of distinct forum threads in the first-page search
+listing whose title or snippet clearly relates to the theme. One thread can
+appear in multiple themes; sums therefore exceed the raw result count.
+Approximate slice: ~45–50 visible topic rows.
+
+EXECUTIVE SUMMARY
+-----------------
+Users associate Glass with (1) Remote SSH and WSL fragility versus classic
+layout, (2) Git/SCM bugs (especially missing cwd/git-dir and empty panels),
+(3) worktree and workspace-trust edge cases, (4) MCP-heavy startup cost and
+navigation loops when opening the Agents/Glass view, (5) inability to rely on
+startup/layout toggles, and (6) Dev Containers not working with Glass—a
+theme explicit enough that users cite switching products. Cursor staff replies
+in many threads confirm "known bug" or "known gap," which reduces mystery but
+does not remove workaround fatigue (restart, Toggle Glass, cursor . --classic).
+
+THEMES (with thread counts, quotes, pain points)
+-----------------------------------------------
+
+1) Remote SSH, WSL, and workspace context (~12 threads)
+   Pain: Agents Window + Remote SSH is a different path than classic; terminal
+   and features buggy; workspace can fail silently or flip local vs remote.
+   Staff quote: "known gap in the new Agents Window Glass when using Remote
+   SSH, the terminal and some features can be buggy. The classic view works
+   fine because it uses a different SSH implementation."
+   Related: degraded performance with Remote SSH extension; security concern
+   about subagent execution falling back to local machine when SSH degrades.
+
+2) Git and SCM (~7 threads)
+   Pain: Empty source control; git invoked without correct CWD or --git-dir in
+   multi-clone / "sister clone" setups; post-update repo not recognized;
+   regression language on Glass SCM in 3.4.x; UTF-8 (Chinese) filenames shown
+   as octal escapes with broken diff.
+   Staff quote (pattern): regression in Glass SCM panel; link to GitProvider
+   cwd/git-dir discussion.
+
+3) Worktrees and Cursor-managed workspace roots (~6 threads)
+   Pain: Crashes or removed worktree directories; shell and MCP misbehavior when
+   Agents opens a worktree as root without showing trust prompt; agent grep/glob
+   tools return zero results inside Cursor-managed worktrees; agent stops after
+   git checkout failure in worktree flows.
+
+4) Skills, slash commands, and menus (~3 threads)
+   Pain: Custom skills/commands missing from / menu until restart.
+   Staff quote: "known bug with the slash menu in Glass. Custom skills and
+   commands can intermittently drop out of the / menu and stay missing until
+   you restart." Also: slash command suggestions disappear after conversation
+   starts.
+
+5) MCP and Agent view lifecycle (~5 threads)
+   Pain: Opening Glass/Agent view initializes many MCP servers → high memory use
+   and crashes; macOS 26 McpProcess IPC crash loop (legacyMcpMode workaround);
+   infinite redirect to MCP Settings when SQL triggers database MCP checks;
+   Glass back button "compounds" inability to return to workspace.
+   Staff quote: opening Agent Window Glass initializes all enabled MCP servers
+   at once—known pattern leading to renderer OOM when many or heavy servers.
+
+6) Subagents and composition (~4 threads)
+   Pain: Subagent preview opens before child registers → "cannot start subagent"
+   / stuck parent; Allow button misbehaves; SSH degradation and local fallback
+   (trust/security).
+
+7) File tree, routing, and empty states (~4 threads)
+   Pain: Opening a file lands in Agents window without the file shown; folder
+   expansion shows no files on load failure with no retry.
+   Staff quote: "known bug with how the Glass file tree handles loading errors.
+   When a folder fails to load, it silently shows as empty with no retry."
+
+8) Performance and hangs (~4 threads)
+   Pain: Very high CPU on startup with enormous uncommitted diff—Glass sidebar
+   subscriptions; chats stuck on "Planning next moves" / "Taking longer than
+   expected" (forum treats as multi-cause bucket).
+   Staff quote (CPU): "known bug with the Glass sidebar" scaling with number
+   of changed files/lines.
+
+9) Layout defaults, secondary sidebar, sentiment (~4 threads)
+   Pain: Agents/Glass still opens when user expects editor; startup toggle does
+   not cover all cases.
+   Staff quote: "Open Agents Window on startup toggle doesn't cover every case
+   where Glass forces it to open." Workarounds: cursor . --classic, Toggle Glass
+   from command palette.
+   User sentiment: thread titled "Why do companies change things that work";
+   secondary sidebar no longer hosts extensions as before—staff: intentional,
+   no plan to roll back.
+
+10) Dev Containers and remote restoration (~2–3 threads)
+    Pain: Dev container remotes do not work with Glass; blocks container-first
+    workflows.
+    User quote: "considering switching to other AI tools due to the lack of
+    proper container support."
+
+11) Feature requests and documentation gaps (~5 threads)
+    - Full git commit history inside Agents/Glass (staff: not yet; parity work)
+    - Store or relocate conversation history inside project directory (today
+      involves unsupported manual state edits)
+    - Document Glass-specific command IDs for keybindings, e.g.
+      glass.cycleModelParameter vs composer.cycleModelParameter
+    - Chinese text editing in Agent markdown edit mode—workaround to open in
+      editor or disable Glass layout temporarily
+
+USER SENTIMENT (QUALITATIVE)
+----------------------------
+- Negative: Forced layout changes, silent failures, remote/container breakage,
+  restart-heavy workflows.
+- Mixed: Appreciation when staff confirm known issues and give workarounds;
+  frustration where ETAs are "none yet."
+- High severity perception: Anything that mixes SSH remote with local execution
+  or security (subagent fallback) reads as more than UX polish.
+
+ACTIONABLE INSIGHTS (PRODUCT / ENG)
+-----------------------------------
+A. Treat Remote SSH, WSL, and Dev Containers as one "remote matrix" for Glass
+   quality bar; classic path is the user-referenced gold standard.
+B. Prioritize GitProvider invocation correctness (cwd, GIT_DIR, multi-root)
+   and Glass SCM regression tests on 3.4.x lines.
+C. Worktree path: guarantee trust prompts and consistent tool environments
+   (shell, MCP, search) when worktree is workspace root.
+D. Reduce MCP initialization blast radius when opening Agent/Glass (lazy load,
+   caps, or progressive registration) to mitigate OOM and macOS IPC issues.
+E. Until startup behavior is fully deterministic, surface in-product escape
+   hatches (Toggle Glass, open in classic) so users avoid dead ends.
+F. Subagent preview registration race and Allow control—high leverage for
+   perceived agent reliability.
+G. Dev Containers + Glass: visible roadmap or interim messaging may reduce
+   churn threats seen in forum.
+
+RAW SOURCE
+----------
+https://forum.cursor.com/search?q=glass
